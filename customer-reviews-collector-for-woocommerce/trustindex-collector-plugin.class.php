@@ -75,6 +75,7 @@ public function load()
 {
 $this->loadI18N();
 include $this->get_plugin_dir() . 'include' . DIRECTORY_SEPARATOR . 'update.php';
+$this->record_unsubscribe_switch_time();
 if (get_option($this->get_option_name('activation-redirect'))) {
 delete_option($this->get_option_name('activation-redirect'));
 wp_redirect(admin_url('admin.php?page=' . $this->get_plugin_slug() . '/admin.php'));
@@ -266,6 +267,7 @@ return [
 'exclude-emails',
 'activation-redirect',
 'preview',
+'unsubscribe-switched-at',
 ];
 }
 public function get_default_settings()
@@ -437,7 +439,7 @@ update_option('woocommerce_email_from_name', $settings['email-sender'], false);
 }
 $wcMailer = WC()->mailer();
 $html = $this->getEmailHtml($settings['email-text'], $settings['email-footer-text'], $settings, $hash);
-$html = str_replace('{{unsubscribe_url}}', get_site_url() .'?ti-collector-unsubscribe='. urlencode($email) .'&q='. md5($email), $html);
+$html = str_replace('{{unsubscribe_url}}', $this->get_unsubscribe_url($email), $html);
 $result = $wcMailer->send($email, $settings['email-subject'], $html);
 if ($settings['email-sender-email'] && $settings['email-sender-email'] !== $oldSenderEmail) {
 update_option('woocommerce_email_from_address', $oldSenderEmail, false);
@@ -582,22 +584,61 @@ $email = sanitize_email($email);
 $res = $wpdb->get_results($wpdb->prepare('SELECT id FROM %i WHERE email = %s LIMIT 1', $this->get_tablename('unsubscribes'), $email));
 return count($res) === 1;
 }
-public function unsubscribe()
+public function get_unsubscribe_url($email)
+{
+$email = strtolower(sanitize_email($email));
+return get_site_url() . '?ti-collector-unsubscribe=' . urlencode($email) . '&q=' . $this->get_unsubscribe_token($email);
+}
+private function get_unsubscribe_token($email)
+{
+return hash_hmac('sha256', 'wp-collector-unsubscribe|' . $email, wp_salt('auth'));
+}
+private function record_unsubscribe_switch_time()
+{
+add_option($this->get_option_name('unsubscribe-switched-at'), time());
+}
+private function get_unsubscribe_switched_at()
+{
+return (int)get_option($this->get_option_name('unsubscribe-switched-at'), 0);
+}
+private function is_legacy_unsubscribe_token($email, $token)
+{
+$isLegacyPeriod = time() <= $this->get_unsubscribe_switched_at() + 30 * 86400;
+return $isLegacyPeriod && hash_equals(md5($email), $token);
+}
+private function is_mailed_before_unsubscribe_switch($email)
 {
 global $wpdb;
+// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+$res = $wpdb->get_results($wpdb->prepare('SELECT id FROM %i WHERE email = %s AND sent = 1 AND `timestamp` < %d LIMIT 1', $this->get_tablename('schedule_list'), $email, $this->get_unsubscribe_switched_at()));
+return count($res) === 1;
+}
+public function unsubscribe()
+{
 // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 if (isset($_GET['ti-collector-unsubscribe'])) {
 // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 $email = strtolower(sanitize_email(wp_unslash($_GET['ti-collector-unsubscribe'])));
 // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-$md5 = isset($_GET['q']) ? sanitize_text_field(wp_unslash($_GET['q'])) : '';
-if (!$email || $md5 !== md5($email)) {
+$token = isset($_GET['q']) ? sanitize_text_field(wp_unslash($_GET['q'])) : '';
+$isSignedToken = $email !== '' && hash_equals($this->get_unsubscribe_token($email), $token);
+$isLegacyToken = $email !== '' && $this->is_legacy_unsubscribe_token($email, $token);
+if (!$isSignedToken && !$isLegacyToken) {
 header('HTTP/1.0 404 Not Found');
 exit;
 }
-if ($this->is_email_unsubscribed($email)) {
-echo 'Email already unsubscribed!';
+if ($isSignedToken || $this->is_mailed_before_unsubscribe_switch($email)) {
+$this->register_unsubscribe($email);
+}
+echo 'Email unsubscribed successfully!';
 exit;
+}
+}
+private function register_unsubscribe($email)
+{
+global $wpdb;
+if ($this->is_email_unsubscribed($email)) {
+return;
 }
 // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 $wpdb->insert($this->get_tablename('unsubscribes'), [
@@ -606,9 +647,6 @@ $wpdb->insert($this->get_tablename('unsubscribes'), [
 ]);
 // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 $wpdb->delete($this->get_tablename('schedule_list'), [ 'email' => $email, 'sent' => 0 ]);
-echo 'Email unsubscribed successfully!';
-exit;
-}
 }
 public function get_unsubscribes($page = 1, $query = "")
 {

@@ -4,7 +4,7 @@ Plugin Name: Customer Reviews Collector for WooCommerce
 Plugin URI: https://wordpress.org/plugins/customer-reviews-collector-for-woocommerce/
 Description: Collect reviews on Google, Facebook, Yelp, Trustindex and other platforms automatically, with the help of our system.
 Tags: collect, Woocommerce reviews, customer reviews, Google reviews, review plugin
-Version: 4.7.7
+Version: 4.7.8
 Requires at least: 6.2
 Requires PHP: 7.2
 Author: Trustindex.io <support@trustindex.io>
@@ -25,7 +25,7 @@ Copyright 2019 Trustindex Kft (email: support@trustindex.io)
 */
 defined( 'ABSPATH' ) or die( 'No script kiddies please!' );
 require_once plugin_dir_path( __FILE__ ) . 'trustindex-collector-plugin.class.php';
-$trustindex_collector = new TrustindexCollectorPlugin(__FILE__, "4.7.7");
+$trustindex_collector = new TrustindexCollectorPlugin(__FILE__, "4.7.8");
 register_activation_hook(__FILE__, [ $trustindex_collector, 'activate' ]);
 register_deactivation_hook(__FILE__, [ $trustindex_collector, 'deactivate' ]);
 add_action('plugins_loaded', [ $trustindex_collector, 'load' ]);
@@ -91,7 +91,7 @@ if (!isset($trustindex_collector) || is_null($trustindex_collector)) {
 if (!class_exists('TrustindexCollectorPlugin')) {
 require_once plugin_dir_path( __FILE__ ) . 'trustindex-collector-plugin.class.php';
 }
-$trustindex_collector = new TrustindexCollectorPlugin(__FILE__, "4.7.7");
+$trustindex_collector = new TrustindexCollectorPlugin(__FILE__, "4.7.8");
 }
 if (!wp_next_scheduled($trustindex_collector->get_schedule_cronname())) {
 wp_schedule_event(time(), 'five_minutes', $trustindex_collector->get_schedule_cronname());
